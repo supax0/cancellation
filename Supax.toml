@@ -1,0 +1,14 @@
+[package]
+name = "cancellation"
+version = "0.1.2"
+description = "Cancellation tokens and deadlines"
+license = "MIT"
+repository = "https://github.com/supax0/cancellation"
+
+[package.names]
+ar = "إلغاء"
+
+[dependencies]
+
+[lib]
+path = "src/cancellation.sn"
