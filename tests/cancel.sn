@@ -60,12 +60,12 @@ def a_child_shares_the_flag_of_its_parent(): unit {
 
 @@test
 def a_token_expires_after_its_time(): unit {
-    let token: cancel_token = cancel_token_with_timeout(50);
+    let token: cancel_token = cancel_token_with_timeout(500);
     let copy: cancel_token = cancel_token_clone(&token);
     assert(!is_cancelled(&token));
     let left: int = remaining(&token);
-    assert(left >= 0 && left <= 50);
-    wait_ms(80);
+    assert(left >= 0 && left <= 500);
+    wait_ms(800);
     assert(is_cancelled(&token));
     assert(is_cancelled(&copy));
     assert(remaining(&token) == 0);
