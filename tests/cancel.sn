@@ -1,0 +1,143 @@
+// Cancellation tokens: the behaviour of the Go context package at go1.23.4
+// (src/context/x_test.go: TestWithCancel, TestDeadline, TestTimeout,
+// TestCanceledTimeout, TestLayersCancel) that this package documents too.
+import std.debug.assert;
+import std.process.panic;
+from std.thread.thread import spawn;
+import std.time.time;
+import cancellation.cancel;
+
+def wait_ms(ms: int): unit {
+    match sleep_ns(ms * 1000000) with | result.ok(_) -> { } | result.err(_) -> { panic("sleep failed"); };
+}
+
+def now(): int {
+    match monotonic_time_ns() with | result.ok(at) -> { return at; } | result.err(_) -> { panic("the clock failed"); };
+}
+
+// The remaining time, or -1 without a deadline.
+def remaining(token: &cancel_token): int {
+    match cancel_token_remaining_ms(token) with | option.some(ms) -> { return ms; } | option.none -> { return -1; };
+}
+
+@@test
+def a_new_token_waits_for_cancel(): unit {
+    let token: cancel_token = cancel_token_new();
+    assert(!is_cancelled(&token));
+    assert(remaining(&token) == -1);
+    cancel(&token);
+    assert(is_cancelled(&token));
+    // Cancelling again changes nothing.
+    cancel(&token);
+    assert(is_cancelled(&token));
+}
+
+@@test
+def copies_share_the_cancellation(): unit {
+    let token: cancel_token = cancel_token_new();
+    let copy: cancel_token = cancel_token_clone(&token);
+    let child: cancel_token = cancel_token_child(&copy, 0);
+    let grandchild: cancel_token = cancel_token_child(&child, 60000);
+    assert(!is_cancelled(&copy) && !is_cancelled(&child) && !is_cancelled(&grandchild));
+    cancel(&token);
+    assert(is_cancelled(&copy));
+    assert(is_cancelled(&child));
+    assert(is_cancelled(&grandchild));
+    // Another token is not concerned.
+    let other: cancel_token = cancel_token_new();
+    assert(!is_cancelled(&other));
+}
+
+@@test
+def a_child_shares_the_flag_of_its_parent(): unit {
+    // Documented by the package: a child shares the flag, so it cancels its
+    // parent too, unlike a child context of Go.
+    let token: cancel_token = cancel_token_new();
+    let child: cancel_token = cancel_token_child(&token, 60000);
+    cancel(&child);
+    assert(is_cancelled(&token));
+}
+
+@@test
+def a_token_expires_after_its_time(): unit {
+    let token: cancel_token = cancel_token_with_timeout(50);
+    let copy: cancel_token = cancel_token_clone(&token);
+    assert(!is_cancelled(&token));
+    let left: int = remaining(&token);
+    assert(left >= 0 && left <= 50);
+    wait_ms(80);
+    assert(is_cancelled(&token));
+    assert(is_cancelled(&copy));
+    assert(remaining(&token) == 0);
+}
+
+@@test
+def a_token_can_be_cancelled_before_its_time(): unit {
+    let token: cancel_token = cancel_token_with_timeout(60000);
+    assert(!is_cancelled(&token));
+    assert(remaining(&token) > 50000);
+    cancel(&token);
+    assert(is_cancelled(&token));
+    // The deadline itself is unchanged.
+    assert(remaining(&token) > 50000);
+}
+
+@@test
+def an_absolute_deadline(): unit {
+    let past: cancel_token = cancel_token_until(1);
+    assert(is_cancelled(&past));
+    assert(remaining(&past) == 0);
+    let future: cancel_token = cancel_token_until(now() + 60000000000);
+    assert(!is_cancelled(&future));
+    let left: int = remaining(&future);
+    assert(left > 50000 && left <= 60000);
+    // 0 is no deadline.
+    let never: cancel_token = cancel_token_until(0);
+    assert(!is_cancelled(&never));
+    assert(remaining(&never) == -1);
+}
+
+@@test
+def a_timeout_of_zero_has_already_passed(): unit {
+    let token: cancel_token = cancel_token_with_timeout(0);
+    assert(is_cancelled(&token));
+    assert(remaining(&token) == 0);
+}
+
+@@test
+def a_child_takes_the_earlier_deadline(): unit {
+    let long: cancel_token = cancel_token_with_timeout(60000);
+    let short: cancel_token = cancel_token_child(&long, 20);
+    assert(remaining(&short) <= 20);
+    // A child cannot outlive its parent.
+    let later: cancel_token = cancel_token_child(&long, 600000);
+    assert(remaining(&later) <= 60000);
+    // 0 keeps the deadline of the parent.
+    let kept: cancel_token = cancel_token_child(&long, 0);
+    assert(remaining(&kept) > 50000);
+    wait_ms(40);
+    // Only the child has expired: a deadline is not the shared flag.
+    assert(is_cancelled(&short));
+    assert(!is_cancelled(&long));
+    assert(!is_cancelled(&later));
+}
+
+def cancel_soon(token: cancel_token): unit {
+    wait_ms(30);
+    cancel(&token);
+}
+
+@@test
+def another_thread_sees_the_cancellation(): unit {
+    let token: cancel_token = cancel_token_new();
+    let given: cancel_token = cancel_token_clone(&token);
+    let limit: int = now() + 10000000000;
+    match spawn(fn(): unit -> cancel_soon(given)) with
+    | result.err(_) -> { panic("no thread was started"); }
+    | result.ok(_) -> { };
+    while (!is_cancelled(&token)) {
+        assert(now() < limit);
+        wait_ms(1);
+    }
+    assert(is_cancelled(&token));
+}
