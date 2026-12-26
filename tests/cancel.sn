@@ -1,10 +1,9 @@
 // Cancellation tokens: the behaviour of the Go context package at go1.23.4
 // (src/context/x_test.go: TestWithCancel, TestDeadline, TestTimeout,
 // TestCanceledTimeout, TestLayersCancel) that this package documents too.
-import std.debug.assert;
-import std.process.panic;
-from std.thread.thread import spawn;
-import std.time.time;
+import std.panicking;
+from std.thread.functions import spawn;
+import std.time;
 import cancellation.cancel;
 
 def wait_ms(ms: int): unit {
